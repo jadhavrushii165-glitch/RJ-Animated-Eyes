@@ -58,7 +58,12 @@ Planned sync sequence:
 
 Planned schedule: run immediately after internet reconnects, then approximately every 15 minutes.
 
-Playback has priority over background downloads. Coordinate microSD access and use small chunks or pauses so sync does not interrupt the eyes/video experience. Exact chunk size and scheduling strategy remain to be tuned and tested.
+### Transfer and playback priority policy
+
+- **Transfer Priority**: Uploading and downloading always take priority over video playback.
+- **Playback Waiting**: Playback waits while transfers are pending or active. If the user initiates video playback while a transfer is underway, playback waits until the transfer finishes before accessing the microSD card.
+- **Exclusive SPI / Filesystem Access**: The microSD filesystem and SPI bus must never be accessed concurrently. Transfers and playback must execute mutually exclusively.
+- **Uniform Application**: This priority rule applies to both uploads and downloads. Active transfers are never aborted or interrupted when video playback is requested; playback waits until transfer completion.
 
 ## Storage cleanup plan
 

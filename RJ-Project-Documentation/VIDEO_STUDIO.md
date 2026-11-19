@@ -149,3 +149,9 @@ The current animated-eyes firmware must remain preserved while the player is dev
 ## Implementation update — FFmpeg.wasm
 
 The first RJ Video Studio prototype now integrates FFmpeg.wasm for metadata inspection, first-frame preview, grayscale frame extraction, and RJV1 encoding in the browser. FFmpeg core assets load from jsDelivr on first use, so an internet connection is required to initialize the decoder. Browser execution and ESP32 playback still require real-world validation.
+
+## Implementation update — Computer and Cloud libraries
+
+The Computer library stores converted RJV files and metadata in browser IndexedDB. It does not persist thumbnails. The Cloud library is implemented against Supabase Auth, private Storage buckets, and owner-scoped database policies; project credentials and the SQL migration in `RJ-Video-Studio/supabase/migrations/` must be configured/applied before Cloud operations are available. Cloud video and thumbnail objects are separate and private; the thumbnail is associated through the RJV Video ID. Account signup/login uses email and an 8–32 alphanumeric password; each account is restricted to one registered device, with its device password stored as a salted hash.
+
+This Cloud integration is not yet verified against an owner-supplied Supabase project. Direct execution of the legacy `register_rj_device(text, text)` RPC is revoked from `PUBLIC`, `anon`, and `authenticated` by the follow-up migration `202611050002_revoke_legacy_device_registration.sql`; the browser does not register Device IDs. Physical pairing and its trusted server-side flow remain unimplemented. Device setup and microSD communication are not implemented here. Never place a service-role key in the frontend.

@@ -1,0 +1,14 @@
+# Supabase Edge Functions Configuration
+
+[functions.device-claim]
+verify_jwt = true
+
+[functions.device-enroll]
+verify_jwt = false
+
+[functions.device-heartbeat]
+verify_jwt = false
+
+[functions.device-video-sync]
+verify_jwt = false
+
