@@ -71,6 +71,10 @@ void Face::Update() {
 	Draw();
 }
 
+void Face::MarkFullDisplayInvalid() {
+	_displayUpdater.Invalidate();
+}
+
 void Face::Draw() {
   // Clear the display
   oled.clearBuffer();
@@ -82,6 +86,37 @@ void Face::Draw() {
 	RightEye.CenterX = CenterX + EyeSize / 2 + EyeInterDistance;
 	RightEye.CenterY = CenterY;
 	RightEye.Draw();
-  // Transfer the redrawn buffer to the display
-  oled.sendBuffer();
+
+  const uint8_t* frameBuf = oled.getBufferPtr();
+  if (frameBuf == nullptr ||
+      oled.getBufferTileWidth() != OledPartialUpdater::TILE_COLS ||
+      oled.getBufferTileHeight() != OledPartialUpdater::TILE_ROWS) {
+    // Safety fallback if driver geometry differs from expected 128x64 full buffer
+    oled.sendBuffer();
+    _displayUpdater.Invalidate();
+    return;
+  }
+
+  const OledPartialUpdater::UpdatePlan plan = _displayUpdater.PlanNextFrame(frameBuf);
+  switch (plan.action) {
+    case OledPartialUpdater::Action::SkipNoChange:
+      return;
+
+    case OledPartialUpdater::Action::PartialRects:
+      for (uint8_t i = 0; i < plan.rectCount; ++i) {
+        const OledTileRect& rect = plan.rects[i];
+        if (rect.isWithinDisplay(OledPartialUpdater::TILE_COLS, OledPartialUpdater::TILE_ROWS)) {
+          oled.updateDisplayArea(rect.tx, rect.ty, rect.tw, rect.th);
+        }
+      }
+      _displayUpdater.CommitSentFrame(frameBuf);
+      return;
+
+    case OledPartialUpdater::Action::FullBuffer:
+    default:
+      // Transfer the redrawn buffer to the display
+      oled.sendBuffer();
+      _displayUpdater.CommitSentFrame(frameBuf);
+      return;
+  }
 }

@@ -22,6 +22,7 @@ You should have received a copy of the GNU Affero General Public License along w
 #include "FaceBehavior.h"
 #include "LookAssistant.h"
 #include "BlinkAssistant.h"
+#include "OledPartialUpdater.h"
 
 class Face {
 
@@ -44,6 +45,7 @@ public:
 
     void Update();
     void DoBlink();
+    void MarkFullDisplayInvalid();
 
     bool RandomBehavior = true;
     bool RandomLook = true;
@@ -57,6 +59,7 @@ public:
     void Wait(unsigned long milliseconds);
 
 protected:
+    OledPartialUpdater _displayUpdater;
     void Draw();
 };
 
