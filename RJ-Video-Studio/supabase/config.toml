@@ -12,3 +12,19 @@ verify_jwt = false
 [functions.device-video-sync]
 verify_jwt = false
 
+[functions.device-location-sync]
+verify_jwt = false
+
+[functions.device-audio-upload]
+verify_jwt = false
+
+[functions.markers-auth]
+verify_jwt = true
+
+[functions.device-display-sync]
+verify_jwt = false
+
+[functions.device-photo-sync]
+verify_jwt = false
+
+

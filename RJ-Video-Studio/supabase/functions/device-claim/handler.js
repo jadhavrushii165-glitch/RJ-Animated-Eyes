@@ -117,7 +117,7 @@ export async function handleDeviceClaim(req, deps = {}) {
 
   if (!isValidMacAddress(mac)) {
     return jsonResponse({
-      error: 'Invalid MAC address format. Expected canonical uppercase colon-separated format (e.g. D8:BF:C0:9B:6F:B8).'
+      error: 'Invalid MAC address format. Expected canonical uppercase colon-separated format (e.g. 02:00:00:00:00:0A).'
     }, 400);
   }
 

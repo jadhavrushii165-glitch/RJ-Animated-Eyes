@@ -74,15 +74,41 @@ export async function handleDeviceHeartbeat(req, deps = {}) {
     });
   }
 
+  // Parse optional body from device: { auto_record: true/false }
+  let reportedAutoRecord;
+  try {
+    const body = await req.json();
+    if (typeof body?.auto_record === 'boolean') {
+      reportedAutoRecord = body.auto_record;
+    }
+  } catch {
+    // Body is optional or empty
+  }
+
   // Find the device by its token hash and verify it is active
-  const { data: device, error: selectError } = await supabaseAdmin
+  let device = null;
+  let hasSettingsColumns = true;
+  const selectResult = await supabaseAdmin
     .from('rj_devices')
-    .select('user_id, device_id, status')
+    .select('user_id, device_id, status, desired_auto_record, auto_record_enabled')
     .eq('device_token_hash', tokenHash)
     .maybeSingle();
 
-  if (selectError) {
-    return jsonResponse({ error: 'Internal server error' }, 500);
+  if (selectResult.error) {
+    // Fallback if migration has not been applied yet
+    const fallbackResult = await supabaseAdmin
+      .from('rj_devices')
+      .select('user_id, device_id, status')
+      .eq('device_token_hash', tokenHash)
+      .maybeSingle();
+
+    if (fallbackResult.error) {
+      return jsonResponse({ error: 'Internal server error' }, 500);
+    }
+    device = fallbackResult.data;
+    hasSettingsColumns = false;
+  } else {
+    device = selectResult.data;
   }
 
   if (!device) {
@@ -93,15 +119,34 @@ export async function handleDeviceHeartbeat(req, deps = {}) {
     return jsonResponse({ error: 'Forbidden: Device is not active' }, 403);
   }
 
-  // Update last_seen_at to the current server timestamp
+  // Build update payload
+  const updatePayload = { last_seen_at: new Date().toISOString() };
+  if (hasSettingsColumns && typeof reportedAutoRecord === 'boolean') {
+    updatePayload.auto_record_enabled = reportedAutoRecord;
+    // Clear desired_auto_record when reported matches desired
+    if (device.desired_auto_record === reportedAutoRecord) {
+      updatePayload.desired_auto_record = null;
+    }
+  }
+
+  // Update last_seen_at to the current server timestamp (and settings if applicable)
   const { error: updateError } = await supabaseAdmin
     .from('rj_devices')
-    .update({ last_seen_at: new Date().toISOString() })
+    .update(updatePayload)
     .eq('user_id', device.user_id);
 
   if (updateError) {
     return jsonResponse({ error: 'Failed to update heartbeat' }, 500);
   }
 
-  return jsonResponse({ ok: true, device_id: device.device_id });
+  const responseData = { ok: true, device_id: device.device_id };
+  if (hasSettingsColumns) {
+    if (typeof device.desired_auto_record === 'boolean' && device.desired_auto_record !== reportedAutoRecord) {
+      responseData.set_auto_record = device.desired_auto_record;
+    } else if (typeof reportedAutoRecord === 'boolean') {
+      responseData.auto_record_enabled = reportedAutoRecord;
+    }
+  }
+
+  return jsonResponse(responseData);
 }
