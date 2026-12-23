@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RJ P-256 Interoperability Test</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+    body { max-width: 860px; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; margin-top: 1rem; font-weight: 650; }
+    textarea, input, button { box-sizing: border-box; width: 100%; margin-top: .35rem; padding: .65rem; font: inherit; }
+    textarea { min-height: 5rem; overflow-wrap: anywhere; }
+    button { cursor: pointer; margin-top: 1rem; }
+    pre { padding: .8rem; background: color-mix(in srgb, CanvasText 8%, Canvas); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .warning { border-left: .3rem solid #b65b00; padding-left: .8rem; }
+  </style>
+</head>
+<body>
+  <h1>RJ P-256 Interoperability Test</h1>
+  <p class="warning"><strong>TEST ONLY.</strong> The fixed private scalar is public and deliberately insecure. Never use it or this page for production authentication or real device credentials.</p>
+  <p>The browser uses native Web Crypto with ECDSA P-256/SHA-256. No network calls or external libraries are used.</p>
+
+  <label for="message">UTF-8 test message</label>
+  <input id="message" value="RJ Stage 6 P-256 interoperability test" readonly>
+
+  <label for="public-key">ESP32 SEC1 uncompressed public key (130 hex characters, starts with 04)</label>
+  <textarea id="public-key" spellcheck="false" aria-describedby="public-key-help">046B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C2964FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5</textarea>
+  <small id="public-key-help">The default is the published P-256 generator point for the test-only private scalar 1. Replace it with the ESP32 serial output when testing the board.</small>
+
+  <label for="esp-signature">ESP32 raw signature (128 hex characters, r || s)</label>
+  <textarea id="esp-signature" spellcheck="false" placeholder="Paste ESP32_SIGNATURE_RAW_R_THEN_S_HEX here"></textarea>
+
+  <button id="run-test" type="button">Run browser Web Crypto test</button>
+
+  <label for="browser-signature">Browser raw signature to enter in ESP32 Serial Monitor</label>
+  <textarea id="browser-signature" spellcheck="false" readonly></textarea>
+
+  <label for="browser-public-key-command">Browser public key command to enter in ESP32 Serial Monitor first</label>
+  <textarea id="browser-public-key-command" spellcheck="false" readonly></textarea>
+
+  <h2>Results</h2>
+  <pre id="results" role="status" aria-live="polite">Ready. Connect to the test page over localhost, paste the ESP32 public key and signature, then run the test.</pre>
+
+  <script type="module">
+    const message = 'RJ Stage 6 P-256 interoperability test';
+    const messageBytes = new TextEncoder().encode(message);
+    const testPrivateJwk = {
+      kty: 'EC',
+      crv: 'P-256',
+      x: 'axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY',
+      y: 'T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU',
+      d: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE',
+      ext: true,
+      key_ops: ['sign']
+    };
+
+    const results = document.querySelector('#results');
+    const runButton = document.querySelector('#run-test');
+
+    function decodeHex(value, expectedBytes, label) {
+      const hex = value.replace(/\s+/g, '');
+      if (hex.length !== expectedBytes * 2 || !/^[0-9a-f]+$/i.test(hex)) {
+        throw new Error(`${label} must contain exactly ${expectedBytes * 2} hexadecimal characters.`);
+      }
+      return Uint8Array.from(hex.match(/../g), byte => Number.parseInt(byte, 16));
+    }
+
+    function toHex(bytes) {
+      return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
+
+    function toBase64Url(bytes) {
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    }
+
+    function publicKeyJwkFromPoint(point) {
+      if (point.length !== 65 || point[0] !== 0x04) {
+        throw new Error('Public key must be a 65-byte SEC1 uncompressed P-256 point beginning with 04.');
+      }
+      const x = point.subarray(1, 33);
+      const y = point.subarray(33, 65);
+      return {
+        kty: 'EC',
+        crv: 'P-256',
+        x: toBase64Url(x),
+        y: toBase64Url(y),
+        ext: true,
+        key_ops: ['verify']
+      };
+    }
+
+    async function runTest() {
+      runButton.disabled = true;
+      document.querySelector('#browser-signature').value = '';
+      results.textContent = 'Running Web Crypto checks...';
+      try {
+        if (!globalThis.isSecureContext || !globalThis.crypto?.subtle) {
+          throw new Error('Web Crypto is unavailable. Open this page from localhost or another secure context.');
+        }
+
+        const point = decodeHex(document.querySelector('#public-key').value, 65, 'Public key');
+        const publicKey = await crypto.subtle.importKey(
+          'jwk',
+          publicKeyJwkFromPoint(point),
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          true,
+          ['verify']
+        );
+        const browserPoint = new Uint8Array(await crypto.subtle.exportKey('raw', publicKey));
+        if (browserPoint.length !== 65 || browserPoint[0] !== 0x04) {
+          throw new Error('Web Crypto did not export a 65-byte SEC1 uncompressed P-256 point.');
+        }
+        const digest = await crypto.subtle.digest('SHA-256', messageBytes);
+        const privateKey = await crypto.subtle.importKey(
+          'jwk',
+          testPrivateJwk,
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          false,
+          ['sign']
+        );
+        const browserSignature = new Uint8Array(await crypto.subtle.sign(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          privateKey,
+          messageBytes
+        ));
+        if (browserSignature.length !== 64) {
+          throw new Error(`Expected Web Crypto raw r || s signature (64 bytes); received ${browserSignature.length} bytes.`);
+        }
+
+        const browserRoundTrip = await crypto.subtle.verify(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          publicKey,
+          browserSignature,
+          messageBytes
+        );
+        if (!browserRoundTrip) {
+          throw new Error('Browser-generated raw signature did not verify against the imported public key.');
+        }
+
+        const espSignatureText = document.querySelector('#esp-signature').value.trim();
+        let espResult = 'not supplied (paste the ESP32 signature to test ESP32 -> browser)';
+        if (espSignatureText) {
+          const espSignature = decodeHex(espSignatureText, 64, 'ESP32 signature');
+          const espVerified = await crypto.subtle.verify(
+            { name: 'ECDSA', hash: 'SHA-256' },
+            publicKey,
+            espSignature,
+            messageBytes
+          );
+          if (!espVerified) {
+            throw new Error('ESP32 signature did not verify in browser Web Crypto.');
+          }
+          espResult = 'PASS';
+        }
+
+        document.querySelector('#browser-signature').value = `SIGNATURE:${toHex(browserSignature)}`;
+        document.querySelector('#browser-public-key-command').value = `PUBKEY:${toHex(browserPoint)}`;
+        results.textContent = [
+          'BROWSER_PUBLIC_KEY_IMPORT=PASS',
+          `SHA256_HEX=${toHex(digest)}`,
+          'BROWSER_RAW_SIGNATURE_LENGTH=64 bytes (r || s)',
+          'BROWSER_SIGN_THEN_VERIFY=PASS',
+          `ESP32_SIGNATURE_VERIFIED_BY_BROWSER=${espResult}`,
+          'Copy the browser signature above to the ESP32 Serial Monitor to test browser -> ESP32.'
+        ].join('\n');
+      } catch (error) {
+        results.textContent = `BROWSER_TEST=FAIL\n${error instanceof Error ? error.message : String(error)}`;
+      } finally {
+        runButton.disabled = false;
+      }
+    }
+
+    runButton.addEventListener('click', runTest);
+  </script>
+</body>
+</html>
