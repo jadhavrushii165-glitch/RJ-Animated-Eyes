@@ -9,7 +9,7 @@ import {
 // A valid 64-char hex device token (32 random bytes)
 const VALID_TOKEN = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2';
 const VALID_USER_ID = 'owner-uuid-1234';
-const VALID_DEVICE_ID = 'Bokya-10';
+const VALID_DEVICE_ID = 'RJ-Device-01';
 
 function createMockSupabaseAdmin(options = {}) {
   const {
@@ -67,14 +67,15 @@ function createMockSupabaseAdmin(options = {}) {
   };
 }
 
-function createHeartbeatRequest(token, method = 'POST') {
+function createHeartbeatRequest(token, method = 'POST', body = null) {
   const headers = { 'Content-Type': 'application/json' };
   if (token !== null && token !== undefined) {
     headers['Authorization'] = `Bearer ${token}`;
   }
   return new Request('https://test.supabase.co/functions/v1/device-heartbeat', {
     method,
-    headers
+    headers,
+    body: body ? JSON.stringify(body) : null
   });
 }
 
@@ -212,7 +213,7 @@ test('heartbeat: successful heartbeat updates last_seen_at and returns ok', asyn
   assert.strictEqual(mockAdmin.calls.selectCalls.length, 1);
   const selectCall = mockAdmin.calls.selectCalls[0];
   assert.strictEqual(selectCall.table, 'rj_devices');
-  assert.strictEqual(selectCall.columns, 'user_id, device_id, status');
+  assert.strictEqual(selectCall.columns, 'user_id, device_id, status, desired_auto_record, auto_record_enabled');
 
   const expectedHash = await hashToken(VALID_TOKEN);
   assert.strictEqual(selectCall.eqs['device_token_hash'], expectedHash);
@@ -295,4 +296,116 @@ test('heartbeat: no sensitive credentials appear in source code or error respons
   const tokenHash = await hashToken(VALID_TOKEN);
   assert.ok(!responseText.includes(VALID_TOKEN), 'Raw token must not appear in response');
   assert.ok(!responseText.includes(tokenHash), 'Token hash must not appear in response');
+});
+
+// --- Automatic Recording Setting in Heartbeat ---
+
+test('heartbeat: device reports auto_record setting and updates database', async () => {
+  const mockAdmin = createMockSupabaseAdmin({
+    selectResult: {
+      data: {
+        user_id: VALID_USER_ID,
+        device_id: VALID_DEVICE_ID,
+        status: 'active',
+        auto_record_enabled: true,
+        desired_auto_record: null
+      },
+      error: null
+    }
+  });
+
+  const req = createHeartbeatRequest(VALID_TOKEN, 'POST', { auto_record: false });
+  const res = await handleDeviceHeartbeat(req, { supabaseAdmin: mockAdmin });
+
+  assert.strictEqual(res.status, 200);
+  const json = await res.json();
+  assert.strictEqual(json.ok, true);
+  assert.strictEqual(json.device_id, VALID_DEVICE_ID);
+  assert.strictEqual(json.auto_record_enabled, false);
+
+  const updateCall = mockAdmin.calls.updateCalls[0];
+  assert.strictEqual(updateCall.data.auto_record_enabled, false);
+});
+
+test('heartbeat: responds with set_auto_record when desired differs from reported', async () => {
+  const mockAdmin = createMockSupabaseAdmin({
+    selectResult: {
+      data: {
+        user_id: VALID_USER_ID,
+        device_id: VALID_DEVICE_ID,
+        status: 'active',
+        auto_record_enabled: true,
+        desired_auto_record: false
+      },
+      error: null
+    }
+  });
+
+  const req = createHeartbeatRequest(VALID_TOKEN, 'POST', { auto_record: true });
+  const res = await handleDeviceHeartbeat(req, { supabaseAdmin: mockAdmin });
+
+  assert.strictEqual(res.status, 200);
+  const json = await res.json();
+  assert.strictEqual(json.ok, true);
+  assert.strictEqual(json.set_auto_record, false);
+});
+
+test('heartbeat: clears desired_auto_record when device reported setting matches desired', async () => {
+  const mockAdmin = createMockSupabaseAdmin({
+    selectResult: {
+      data: {
+        user_id: VALID_USER_ID,
+        device_id: VALID_DEVICE_ID,
+        status: 'active',
+        auto_record_enabled: true,
+        desired_auto_record: false
+      },
+      error: null
+    }
+  });
+
+  const req = createHeartbeatRequest(VALID_TOKEN, 'POST', { auto_record: false });
+  const res = await handleDeviceHeartbeat(req, { supabaseAdmin: mockAdmin });
+
+  assert.strictEqual(res.status, 200);
+  const json = await res.json();
+  assert.strictEqual(json.ok, true);
+  assert.strictEqual(json.auto_record_enabled, false);
+  assert.strictEqual(json.set_auto_record, undefined);
+
+  const updateCall = mockAdmin.calls.updateCalls[0];
+  assert.strictEqual(updateCall.data.auto_record_enabled, false);
+  assert.strictEqual(updateCall.data.desired_auto_record, null);
+});
+
+test('heartbeat: fallback query used when desired_auto_record / auto_record_enabled columns do not exist in DB', async () => {
+  let selectCount = 0;
+  const mockAdmin = createMockSupabaseAdmin({
+    selectHandler: ({ columns }) => {
+      selectCount++;
+      if (columns.includes('desired_auto_record')) {
+        return { data: null, error: { message: 'column desired_auto_record does not exist' } };
+      }
+      return {
+        data: {
+          user_id: VALID_USER_ID,
+          device_id: VALID_DEVICE_ID,
+          status: 'active'
+        },
+        error: null
+      };
+    }
+  });
+
+  const req = createHeartbeatRequest(VALID_TOKEN, 'POST', { auto_record: true });
+  const res = await handleDeviceHeartbeat(req, { supabaseAdmin: mockAdmin });
+
+  assert.strictEqual(res.status, 200);
+  const json = await res.json();
+  assert.strictEqual(json.ok, true);
+  assert.strictEqual(json.device_id, VALID_DEVICE_ID);
+  assert.strictEqual(selectCount, 2);
+  const updateCall = mockAdmin.calls.updateCalls[0];
+  assert.ok(updateCall.data.last_seen_at);
+  assert.strictEqual(updateCall.data.auto_record_enabled, undefined);
 });

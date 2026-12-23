@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RJV1, validateRJV1, formatBytes, makeOutputName, encodeGrayFrames } from './rjv1.js';
+import { RJV1, validateRJV1, formatBytes, makeOutputName, ditherAndPack, encodeGrayFrames, encodeRgbFrames } from './rjv1.js';
 
 function makeValidFile() {
   const frameCount = 2;
@@ -67,4 +67,39 @@ test('encodes FFmpeg grayscale frames into a valid RJV1 file', async () => {
   assert.equal(result.valid, true);
   assert.equal(result.frameCount, 2);
   assert.equal(result.fps, 2);
+});
+
+test('encodes RGB frames with exact contain padding and MSB-first packing', async () => {
+  const frameSizeRgb = 128 * 64 * 3;
+  const rgb = new Uint8Array(frameSizeRgb * 2).fill(240);
+  const blob = await encodeRgbFrames(rgb, {
+    fps: 5,
+    durationMs: 400,
+    sourceWidth: 1920,
+    sourceHeight: 1080
+  });
+  assert.equal(blob.size, 40 + 2 * 1024);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const validation = validateRJV1(bytes);
+  assert.equal(validation.valid, true);
+  assert.equal(validation.frameCount, 2);
+  assert.equal(validation.fps, 5);
+  // First 7 columns are pillarboxed for 16:9 inside 128x64 -> upper 7 bits of row-start bytes stay zero
+  assert.equal(bytes[RJV1.HEADER_SIZE] & 0xfe, 0);
+});
+
+test('ditherAndPack preserves backward-compatible defaults and packed layout', () => {
+  const rgba = new Uint8ClampedArray(128 * 64 * 4);
+  for (let i = 0; i < 128 * 64; i++) {
+    const p = i * 4;
+    rgba[p] = 255;
+    rgba[p + 1] = 255;
+    rgba[p + 2] = 255;
+    rgba[p + 3] = 255;
+  }
+  const { packed, pixels } = ditherAndPack({ data: rgba });
+  assert.equal(packed.length, 1024);
+  assert.equal(pixels.length, 8192);
+  assert.equal(packed[0], 0xff);
+  assert.equal(packed[1023], 0xff);
 });

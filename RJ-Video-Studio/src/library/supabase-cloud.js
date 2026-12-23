@@ -58,6 +58,11 @@ export async function signInCloudAccount(email, password) {
 }
 
 export async function signOutCloudAccount() {
+  try {
+    await lockMarkers();
+  } catch (err) {
+    console.warn('[RJ Video Studio] Failed to revoke markers session on signout:', err);
+  }
   const { error } = await getSupabaseClient().auth.signOut({ scope: 'local' });
   if (error) throw new Error(`Sign out failed: ${error.message}`);
 }
@@ -68,7 +73,7 @@ export async function requestDeviceClaim({ mac, deviceId }) {
   }
   const normalizedMac = mac.trim().toUpperCase();
   if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(normalizedMac)) {
-    throw new Error('Enter a valid MAC address in uppercase format (e.g. D8:BF:C0:9B:6F:B8).');
+    throw new Error('Enter a valid MAC address in uppercase format (e.g. 02:00:00:00:00:0A).');
   }
 
   const cleanDeviceId = (deviceId || 'Bokya-10').trim();
@@ -173,10 +178,12 @@ export function getDeviceOnlineStatus(device, now = Date.now()) {
 }
 
 export async function getRegisteredDevice() {
-  const result = await getSupabaseClient()
+  const client = getSupabaseClient();
+  const result = await client
     .from('rj_devices')
     .select('device_id, status, last_seen_at')
     .maybeSingle();
+
   return throwIfError(result, 'Could not load the registered RJ device');
 }
 
@@ -285,3 +292,183 @@ export async function deleteCloudVideo(video) {
   const recordResult = await client.rpc('delete_cloud_video', { p_video_id: video.video_id });
   throwIfError(recordResult, 'Could not delete the Cloud video metadata');
 }
+
+export function getDateFilterRange(filterKey, now = new Date()) {
+  const nowMs = typeof now === 'number' ? now : (now instanceof Date ? now.getTime() : new Date(now).getTime());
+  const nowDate = new Date(nowMs);
+
+  switch (filterKey) {
+    case 'today': {
+      const todayStart = new Date(nowDate);
+      todayStart.setUTCHours(0, 0, 0, 0);
+      return { startDate: todayStart.toISOString(), endDate: null };
+    }
+    case '24h': {
+      const past24 = new Date(nowMs - 24 * 60 * 60 * 1000);
+      return { startDate: past24.toISOString(), endDate: null };
+    }
+    case '7d': {
+      const past7 = new Date(nowMs - 7 * 24 * 60 * 60 * 1000);
+      return { startDate: past7.toISOString(), endDate: null };
+    }
+    case 'all':
+    default:
+      return { startDate: null, endDate: null };
+  }
+}
+
+export function exportLocationHistoryToCsv(records) {
+  const header = 'timestamp,latitude,longitude,altitude,satellites';
+  if (!records || !Array.isArray(records) || records.length === 0) {
+    return header + '\n';
+  }
+
+  // Ensure chronological order in CSV export
+  const sorted = [...records].sort((a, b) => new Date(a.recorded_at || a.timestamp).getTime() - new Date(b.recorded_at || b.timestamp).getTime());
+
+  const rows = sorted.map((r) => {
+    const ts = r.recorded_at || r.timestamp || '';
+    const lat = r.latitude !== null && r.latitude !== undefined ? Number(r.latitude).toFixed(5) : '';
+    const lon = r.longitude !== null && r.longitude !== undefined ? Number(r.longitude).toFixed(5) : '';
+    const alt = r.altitude !== null && r.altitude !== undefined ? Number(r.altitude).toFixed(1) : '';
+    const sats = r.satellites !== null && r.satellites !== undefined ? r.satellites : '0';
+    return `${ts},${lat},${lon},${alt},${sats}`;
+  });
+
+  return [header, ...rows].join('\n') + '\n';
+}
+
+export async function fetchLocationHistory(options = {}) {
+  const {
+    client = getSupabaseClient(),
+    deviceId = null,
+    startDate = null,
+    endDate = null,
+    limit = 500,
+    ascending = true
+  } = options;
+
+  let targetDeviceId = deviceId;
+  if (!targetDeviceId) {
+    const deviceResult = await client
+      .from('rj_devices')
+      .select('device_id, status')
+      .maybeSingle();
+
+    if (deviceResult.error) {
+      throw new Error(`Could not load registered device: ${deviceResult.error.message}`);
+    }
+
+    if (!deviceResult.data || !deviceResult.data.device_id) {
+      return [];
+    }
+
+    targetDeviceId = deviceResult.data.device_id;
+  }
+
+  // Query database in descending order so applying the limit captures the most recent records
+  let query = client
+    .from('rj_device_locations')
+    .select('id, device_id, recorded_at, latitude, longitude, altitude, satellites, created_at')
+    .eq('device_id', targetDeviceId)
+    .order('recorded_at', { ascending: false });
+
+  if (startDate) {
+    const startIso = typeof startDate === 'string' ? startDate : new Date(startDate).toISOString();
+    query = query.gte('recorded_at', startIso);
+  }
+
+  if (endDate) {
+    const endIso = typeof endDate === 'string' ? endDate : new Date(endDate).toISOString();
+    query = query.lte('recorded_at', endIso);
+  }
+
+  if (typeof limit === 'number' && limit > 0) {
+    query = query.limit(limit);
+  }
+
+  const result = await query;
+
+  if (result.error) {
+    const errCode = result.error.code;
+    const errMsg = result.error.message || '';
+    if (errCode === '42P01' || /relation.*rj_device_locations.*does not exist|could not find the table/i.test(errMsg)) {
+      console.warn('[RJ Video Studio] rj_device_locations table is not yet migrated or available:', errMsg);
+      return [];
+    }
+    throw new Error(`Could not load location history: ${result.error.message}`);
+  }
+
+  const records = result.data || [];
+
+  // Sort retrieved records chronologically (oldest to newest among the latest records) by default
+  if (ascending) {
+    return records.sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
+  }
+
+  return records;
+}
+
+export const fetchMarkersHistory = fetchLocationHistory;
+export const exportMarkersToCsv = exportLocationHistoryToCsv;
+
+export async function unlockMarkers(password, client = getSupabaseClient()) {
+  if (!password || typeof password !== 'string') {
+    throw new Error('Markers password is required.');
+  }
+
+  const { data, error } = await client.functions.invoke('markers-auth', {
+    body: { action: 'unlock', password }
+  });
+
+  if (error) {
+    let message = error.message;
+    if (error.context && typeof error.context.json === 'function') {
+      try {
+        const body = await error.context.json();
+        if (body?.error) message = body.error;
+        if (body?.attempts_remaining !== undefined) {
+          message = `Incorrect password. ${body.attempts_remaining} attempt${body.attempts_remaining === 1 ? '' : 's'} remaining.`;
+        }
+        if (body?.locked_until) {
+          message = `Account locked due to failed attempts. Try again after ${body.locked_until}.`;
+        }
+      } catch {
+        // retain original error message
+      }
+    }
+    throw new Error(message || 'Failed to unlock Markers.');
+  }
+
+  return data;
+}
+
+export async function lockMarkers(client = getSupabaseClient()) {
+  try {
+    const { data, error } = await client.functions.invoke('markers-auth', {
+      body: { action: 'lock' }
+    });
+    if (error) {
+      console.warn('[RJ Video Studio] Lock markers warning:', error.message);
+    }
+    return data || { ok: true, locked: true };
+  } catch (err) {
+    console.warn('[RJ Video Studio] Lock markers call failed:', err.message);
+    return { ok: true, locked: true };
+  }
+}
+
+export async function getMarkersAuthStatus(client = getSupabaseClient()) {
+  try {
+    const { data, error } = await client.functions.invoke('markers-auth', {
+      body: { action: 'status' }
+    });
+    if (error) {
+      return { unlocked: false, locked_out: false };
+    }
+    return data || { unlocked: false, locked_out: false };
+  } catch {
+    return { unlocked: false, locked_out: false };
+  }
+}
+

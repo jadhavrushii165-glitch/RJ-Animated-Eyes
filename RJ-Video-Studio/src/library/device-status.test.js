@@ -10,7 +10,7 @@ import {
 test('device status: Online when last_seen_at is within the last 2 minutes', () => {
   const baseTime = 1731550000000; // Fixed reference timestamp
   const device = {
-    device_id: 'Bokya-10',
+    device_id: 'RJ-Device-01',
     status: 'active',
     last_seen_at: new Date(baseTime - 30 * 1000).toISOString() // 30s ago
   };
@@ -19,11 +19,11 @@ test('device status: Online when last_seen_at is within the last 2 minutes', () 
   assert.strictEqual(status.status, 'online');
   assert.strictEqual(status.label, 'Online');
   assert.strictEqual(status.isOnline, true);
-  assert.strictEqual(status.deviceId, 'Bokya-10');
+  assert.strictEqual(status.deviceId, 'RJ-Device-01');
 
   // Exactly at the 2-minute boundary (120,000 ms)
   const boundaryDevice = {
-    device_id: 'Bokya-10',
+    device_id: 'RJ-Device-01',
     status: 'active',
     last_seen_at: new Date(baseTime - DEVICE_ONLINE_THRESHOLD_MS).toISOString()
   };
@@ -37,7 +37,7 @@ test('device status: Offline when last_seen_at is older than 2 minutes', () => {
 
   // 1 millisecond beyond the 2-minute threshold
   const justExpiredDevice = {
-    device_id: 'Bokya-10',
+    device_id: 'RJ-Device-01',
     status: 'active',
     last_seen_at: new Date(baseTime - (DEVICE_ONLINE_THRESHOLD_MS + 1)).toISOString()
   };
@@ -48,7 +48,7 @@ test('device status: Offline when last_seen_at is older than 2 minutes', () => {
 
   // 10 minutes ago
   const longAgoDevice = {
-    device_id: 'Bokya-10',
+    device_id: 'RJ-Device-01',
     status: 'active',
     last_seen_at: new Date(baseTime - 10 * 60 * 1000).toISOString()
   };
@@ -62,7 +62,7 @@ test('device status: Offline when last_seen_at is missing or null', () => {
   const baseTime = 1731550000000;
 
   const nullDevice = {
-    device_id: 'Bokya-10',
+    device_id: 'RJ-Device-01',
     status: 'active',
     last_seen_at: null
   };
@@ -73,7 +73,7 @@ test('device status: Offline when last_seen_at is missing or null', () => {
   assert.strictEqual(status1.lastSeenFormatted, 'Never');
 
   const undefinedDevice = {
-    device_id: 'Bokya-10',
+    device_id: 'RJ-Device-01',
     status: 'pending'
   };
   const status2 = getDeviceOnlineStatus(undefinedDevice, baseTime);
@@ -88,7 +88,7 @@ test('device status: Revoked device shows as Revoked, not Online', () => {
 
   // Even if last_seen_at is 5 seconds ago, revoked device must never be marked Online
   const revokedDevice = {
-    device_id: 'Bokya-10',
+    device_id: 'RJ-Device-01',
     status: 'revoked',
     last_seen_at: new Date(baseTime - 5 * 1000).toISOString()
   };
@@ -97,7 +97,7 @@ test('device status: Revoked device shows as Revoked, not Online', () => {
   assert.strictEqual(status.status, 'revoked');
   assert.strictEqual(status.label, 'Revoked');
   assert.strictEqual(status.isOnline, false);
-  assert.strictEqual(status.deviceId, 'Bokya-10');
+  assert.strictEqual(status.deviceId, 'RJ-Device-01');
 });
 
 test('device status: formatLastSeen formats relative intervals and null values correctly', () => {

@@ -28,14 +28,14 @@ test('mac_address in rj_devices is nullable and requires canonical uppercase col
   assert.ok(regexMatch, 'Expected regex pattern for mac_address');
   const macRegex = new RegExp(regexMatch[1]);
 
-  assert.ok(macRegex.test('D8:BF:C0:9B:6F:B8'));
+  assert.ok(macRegex.test('02:00:00:00:00:0A'));
   assert.ok(macRegex.test('00:11:22:AA:BB:CC'));
 
-  assert.strictEqual(macRegex.test('d8:bf:c0:9b:6f:b8'), false, 'lowercase rejected');
-  assert.strictEqual(macRegex.test('D8-BF-C0-9B-6F-B8'), false, 'hyphens rejected');
-  assert.strictEqual(macRegex.test('D8:BF:C0:9B:6F'), false, 'too short rejected');
-  assert.strictEqual(macRegex.test('D8:BF:C0:9B:6F:B8:00'), false, 'too long rejected');
-  assert.strictEqual(macRegex.test('D8:BF:C0:9B:6F:ZZ'), false, 'invalid hex rejected');
+  assert.strictEqual(macRegex.test('02:00:00:00:00:0a'), false, 'lowercase rejected');
+  assert.strictEqual(macRegex.test('02-00-00-00-00-0A'), false, 'hyphens rejected');
+  assert.strictEqual(macRegex.test('02:00:00:00:00'), false, 'too short rejected');
+  assert.strictEqual(macRegex.test('02:00:00:00:00:0A:00'), false, 'too long rejected');
+  assert.strictEqual(macRegex.test('02:00:00:00:00:ZZ'), false, 'invalid hex rejected');
 });
 
 test('device_token_hash in rj_devices is nullable and constrained to 64 hex characters', () => {

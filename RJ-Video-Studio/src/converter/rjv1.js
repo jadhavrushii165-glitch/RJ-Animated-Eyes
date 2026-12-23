@@ -1,8 +1,18 @@
+import {
+  computeContainRect,
+  createMonoWorkspace,
+  DEFAULT_MONO_PROFILE,
+  MONO_FRAME_BYTES,
+  MONO_HEIGHT,
+  MONO_WIDTH,
+  processFrameToMono
+} from './monochrome.js';
+
 export const RJV1 = Object.freeze({
   HEADER_SIZE: 40,
-  WIDTH: 128,
-  HEIGHT: 64,
-  FRAME_SIZE: 1024,
+  WIDTH: MONO_WIDTH,
+  HEIGHT: MONO_HEIGHT,
+  FRAME_SIZE: MONO_FRAME_BYTES,
   VERSION: 1,
   PIXEL_FORMAT_MONO_1BPP: 1,
   MAX_FPS: 10,
@@ -32,47 +42,23 @@ function waitForSeek(video, time) {
 }
 
 function renderFitFrame(video, canvas, context) {
-  const scale = Math.min(RJV1.WIDTH / video.videoWidth, RJV1.HEIGHT / video.videoHeight);
-  const width = Math.max(1, Math.round(video.videoWidth * scale));
-  const height = Math.max(1, Math.round(video.videoHeight * scale));
-  const x = Math.floor((RJV1.WIDTH - width) / 2);
-  const y = Math.floor((RJV1.HEIGHT - height) / 2);
+  const rect = computeContainRect(video.videoWidth, video.videoHeight, RJV1.WIDTH, RJV1.HEIGHT);
   context.fillStyle = '#000';
   context.fillRect(0, 0, RJV1.WIDTH, RJV1.HEIGHT);
-  context.drawImage(video, x, y, width, height);
-  return context.getImageData(0, 0, RJV1.WIDTH, RJV1.HEIGHT);
+  context.drawImage(video, rect.x, rect.y, rect.width, rect.height);
+  return { image: context.getImageData(0, 0, RJV1.WIDTH, RJV1.HEIGHT), contentRect: rect };
 }
 
-export function ditherAndPack(imageData) {
-  const width = RJV1.WIDTH;
-  const height = RJV1.HEIGHT;
-  const gray = new Float32Array(width * height);
-  for (let i = 0; i < gray.length; i++) {
-    const p = i * 4;
-    gray[i] = imageData.data[p] * 0.299 + imageData.data[p + 1] * 0.587 + imageData.data[p + 2] * 0.114;
-  }
-
-  const pixels = new Uint8Array(width * height);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const index = y * width + x;
-      const oldValue = gray[index];
-      const newValue = oldValue >= 128 ? 255 : 0;
-      const error = oldValue - newValue;
-      pixels[index] = newValue === 255 ? 1 : 0;
-      if (x + 1 < width) gray[index + 1] += error * 7 / 16;
-      if (y + 1 < height) {
-        if (x > 0) gray[index + width - 1] += error * 3 / 16;
-        gray[index + width] += error * 5 / 16;
-        if (x + 1 < width) gray[index + width + 1] += error / 16;
-      }
-    }
-  }
-
-  const packed = new Uint8Array(RJV1.FRAME_SIZE);
-  for (let i = 0; i < pixels.length; i++) {
-    if (pixels[i]) packed[i >> 3] |= 1 << (7 - (i & 7));
-  }
+export function ditherAndPack(imageData, options = {}) {
+  const { packed, pixels } = processFrameToMono(
+    {
+      data: imageData.data,
+      pixelFormat: 'rgba',
+      width: imageData.width ?? RJV1.WIDTH,
+      height: imageData.height ?? RJV1.HEIGHT
+    },
+    options
+  );
   return { packed, pixels };
 }
 
@@ -122,12 +108,16 @@ export async function convertVideoToRJV1(video, { fps, duration, onProgress = ()
 
   const chunks = [header];
   const originalTime = video.currentTime;
+  const workspace = createMonoWorkspace(RJV1.WIDTH, RJV1.HEIGHT);
   try {
     for (let frame = 0; frame < frameCount; frame++) {
       const time = Math.min(frame / fps, Math.max(0, safeDuration - 0.001));
       await waitForSeek(video, time);
-      const image = renderFitFrame(video, canvas, context);
-      const { packed, pixels } = ditherAndPack(image);
+      const { image, contentRect } = renderFitFrame(video, canvas, context);
+      const { packed, pixels } = ditherAndPack(image, {
+        contentRect,
+        workspace
+      });
       chunks.push(packed);
       onFrame(pixels);
       onProgress(frame + 1, frameCount);
@@ -186,35 +176,79 @@ export function validateRJV1(input) {
   return { valid: true, headerSize, width, height, fps, frameCount, frameSize, durationMs, videoId, fileSize: bytes.byteLength };
 }
 
-/** Pack FFmpeg's 8-bit grayscale raw frames into an RJV1 file. */
-export async function encodeGrayFrames(grayFrames, { fps, durationMs, onProgress = () => {}, onFrame = () => {} }) {
-  if (!(grayFrames instanceof Uint8Array)) throw new Error('Expected grayscale frame bytes.');
+async function encodeRawFrames(rawFrames, pixelFormat, channels, {
+  fps,
+  durationMs,
+  sourceWidth,
+  sourceHeight,
+  monoOptions,
+  profile = monoOptions?.profile ?? DEFAULT_MONO_PROFILE,
+  onProgress = () => {},
+  onFrame = () => {}
+}) {
+  if (!(rawFrames instanceof Uint8Array)) {
+    throw new Error(`Expected ${pixelFormat} frame bytes.`);
+  }
   const pixelsPerFrame = RJV1.WIDTH * RJV1.HEIGHT;
-  if (!grayFrames.length || grayFrames.length % pixelsPerFrame !== 0) throw new Error('Decoded frame data is incomplete.');
-  if (![1, 2, 5, 10].includes(fps)) throw new Error('Choose 1, 2, 5, or 10 FPS.');
-  const frameCount = grayFrames.length / pixelsPerFrame;
-  if (frameCount > RJV1.MAX_FRAMES) throw new Error('The decoded video exceeds 600 frames.');
+  const bytesPerFrame = pixelsPerFrame * channels;
+  if (!rawFrames.length || rawFrames.length % bytesPerFrame !== 0) {
+    throw new Error('Decoded frame data is incomplete.');
+  }
+  if (![1, 2, 5, 10].includes(fps)) {
+    throw new Error('Choose 1, 2, 5, or 10 FPS.');
+  }
+  const frameCount = rawFrames.length / bytesPerFrame;
+  if (frameCount > RJV1.MAX_FRAMES) {
+    throw new Error('The decoded video exceeds 600 frames.');
+  }
+
   const videoId = new Uint8Array(8);
   crypto.getRandomValues(videoId);
-  const header = createHeader({ fps, frameCount, durationMs: Math.max(1, Math.min(60000, Math.round(durationMs))), videoId });
+  const header = createHeader({
+    fps,
+    frameCount,
+    durationMs: Math.max(1, Math.min(60000, Math.round(durationMs))),
+    videoId
+  });
   const output = new Uint8Array(RJV1.HEADER_SIZE + frameCount * RJV1.FRAME_SIZE);
   output.set(header, 0);
-  const rgba = new Uint8ClampedArray(pixelsPerFrame * 4);
+
+  const contentRect = sourceWidth && sourceHeight
+    ? computeContainRect(sourceWidth, sourceHeight, RJV1.WIDTH, RJV1.HEIGHT)
+    : undefined;
+  const workspace = createMonoWorkspace(RJV1.WIDTH, RJV1.HEIGHT);
+
   for (let frame = 0; frame < frameCount; frame++) {
-    const frameStart = frame * pixelsPerFrame;
-    for (let i = 0; i < pixelsPerFrame; i++) {
-      const value = grayFrames[frameStart + i];
-      const p = i * 4;
-      rgba[p] = value;
-      rgba[p + 1] = value;
-      rgba[p + 2] = value;
-      rgba[p + 3] = 255;
-    }
-    const { packed, pixels } = ditherAndPack({ data: rgba });
+    const frameStart = frame * bytesPerFrame;
+    const frameBytes = rawFrames.subarray(frameStart, frameStart + bytesPerFrame);
+    const { packed, pixels } = processFrameToMono(
+      {
+        data: frameBytes,
+        pixelFormat,
+        width: RJV1.WIDTH,
+        height: RJV1.HEIGHT
+      },
+      {
+        ...monoOptions,
+        profile,
+        contentRect,
+        workspace
+      }
+    );
     output.set(packed, RJV1.HEADER_SIZE + frame * RJV1.FRAME_SIZE);
     onFrame(pixels);
     onProgress(frame + 1, frameCount);
     if (frame % 8 === 7) await new Promise((resolve) => setTimeout(resolve, 0));
   }
   return new Blob([output], { type: 'application/octet-stream' });
+}
+
+/** Pack FFmpeg's 24-bit RGB raw frames into an RJV1 file through the monochrome pipeline. */
+export async function encodeRgbFrames(rgbFrames, options) {
+  return encodeRawFrames(rgbFrames, 'rgb24', 3, options);
+}
+
+/** Pack FFmpeg's 8-bit grayscale raw frames into an RJV1 file through the monochrome pipeline. */
+export async function encodeGrayFrames(grayFrames, options) {
+  return encodeRawFrames(grayFrames, 'gray', 1, options);
 }

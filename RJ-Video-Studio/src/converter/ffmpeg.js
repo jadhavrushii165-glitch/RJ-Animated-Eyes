@@ -122,6 +122,8 @@ function captureFFmpegLogs(ffmpeg, stage) {
   };
 }
 
+const CONTAIN_SCALE_FILTER = 'scale=128:64:flags=lanczos+accurate_rnd+full_chroma_inp:force_original_aspect_ratio=decrease,pad=128:64:(ow-iw)/2:(oh-ih)/2:black';
+
 function parseDuration(logText, probeError, logLines) {
   const match = logText.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
   if (!match) {
@@ -129,6 +131,16 @@ function parseDuration(logText, probeError, logLines) {
     throw createFFmpegError('Video metadata inspection', reason, logLines);
   }
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+}
+
+function parseDimensions(logText) {
+  const videoLine = logText.split('\n').find((line) => /\bVideo:\s*/i.test(line));
+  if (!videoLine) return { width: null, height: null };
+  const match =
+    videoLine.match(/,\s*(\d{2,5})x(\d{2,5})(?:[\s,[\]]|$)/) ||
+    videoLine.match(/\b(\d{2,5})x(\d{2,5})\b/);
+  if (!match) return { width: null, height: null };
+  return { width: Number(match[1]), height: Number(match[2]) };
 }
 
 async function removeIfPresent(ffmpeg, name) {
@@ -175,14 +187,15 @@ export async function inspectVideoWithFFmpeg(file, onStatus = () => {}) {
   }
   probeLog = metadataLogs.messages.join('\n');
   const duration = parseDuration(probeLog, probeError, metadataLogs.messages);
-  console.info(`[RJ Video Studio] Video metadata inspected: duration ${duration} seconds.`);
+  const { width, height } = parseDimensions(probeLog);
+  console.info(`[RJ Video Studio] Video metadata inspected: duration ${duration} seconds${width && height ? `, ${width}x${height}` : ''}.`);
   onStatus('Creating the first-frame preview…');
   const previewLogs = captureFFmpegLogs(ffmpeg, 'First-frame extraction');
   console.info(`[RJ Video Studio] Extracting the first frame from ${inputName}.`);
   try {
     const previewCode = await ffmpeg.exec([
       '-y', '-i', inputName, '-frames:v', '1',
-      '-vf', 'scale=128:64:force_original_aspect_ratio=decrease,pad=128:64:(ow-iw)/2:(oh-ih)/2:black',
+      '-vf', CONTAIN_SCALE_FILTER,
       '-f', 'image2', previewName
     ]);
     if (previewCode !== 0) {
@@ -192,7 +205,7 @@ export async function inspectVideoWithFFmpeg(file, onStatus = () => {}) {
     console.info(`[RJ Video Studio] First-frame extraction succeeded (${previewBytes.byteLength} bytes).`);
     const previewBlob = new Blob([previewBytes], { type: 'image/png' });
     const previewUrl = URL.createObjectURL(previewBlob);
-    return { ffmpeg, inputName, duration, previewUrl };
+    return { ffmpeg, inputName, duration, width, height, previewUrl };
   } catch (error) {
     if (error.message?.startsWith('First-frame extraction failed:')) throw error;
     throw createFFmpegError('First-frame extraction', error, previewLogs.messages);
@@ -202,40 +215,51 @@ export async function inspectVideoWithFFmpeg(file, onStatus = () => {}) {
   }
 }
 
-export async function decodeGrayFramesWithFFmpeg(ffmpeg, inputName, fps, onProgress = () => {}) {
-  const outputName = 'rj-frames.gray';
+async function decodeRawFramesWithFFmpeg({ ffmpeg, inputName, fps, pixelFormat = 'rgb24', onProgress = () => {} }) {
+  const isRgb = pixelFormat === 'rgb24';
+  const channels = isRgb ? 3 : 1;
+  const frameByteSize = 128 * 64 * channels;
+  const outputName = isRgb ? 'rj-frames.rgb' : 'rj-frames.gray';
+  const stageLabel = isRgb ? 'RGB frame decoding' : 'Grayscale frame decoding';
   await removeIfPresent(ffmpeg, outputName);
   onProgress(0, 'Decoding frames with FFmpeg…');
   const progressHandler = ({ progress }) => {
     if (Number.isFinite(progress)) onProgress(Math.max(0, Math.min(0.99, progress)), 'Decoding frames with FFmpeg…');
   };
   ffmpeg.on('progress', progressHandler);
-  const logs = captureFFmpegLogs(ffmpeg, 'Grayscale frame decoding');
+  const logs = captureFFmpegLogs(ffmpeg, stageLabel);
   try {
-    console.info(`[RJ Video Studio] Decoding ${inputName} at ${fps} FPS into grayscale frames.`);
+    console.info(`[RJ Video Studio] Decoding ${inputName} at ${fps} FPS into ${pixelFormat} frames.`);
     let code;
     try {
       code = await ffmpeg.exec([
         '-y', '-i', inputName, '-t', '60',
-        '-vf', `fps=${fps},scale=128:64:force_original_aspect_ratio=decrease,pad=128:64:(ow-iw)/2:(oh-ih)/2:black,format=gray`,
-        '-frames:v', '600', '-f', 'rawvideo', '-pix_fmt', 'gray', outputName
+        '-vf', `fps=${fps},${CONTAIN_SCALE_FILTER},format=${pixelFormat}`,
+        '-frames:v', '600', '-f', 'rawvideo', '-pix_fmt', pixelFormat, outputName
       ]);
     } catch (error) {
-      throw createFFmpegError('Grayscale frame decoding', error, logs.messages);
+      throw createFFmpegError(stageLabel, error, logs.messages);
     }
     if (code !== 0) {
-      throw createFFmpegError('Grayscale frame decoding', new Error(`FFmpeg exited with code ${code}.`), logs.messages);
+      throw createFFmpegError(stageLabel, new Error(`FFmpeg exited with code ${code}.`), logs.messages);
     }
     let frames;
     try {
       frames = await ffmpeg.readFile(outputName);
     } catch (error) {
       throw createFFmpegError('Reading decoded frame data', error, logs.messages);
+    } finally {
+      // Release WASM MEMFS buffer immediately before downstream processing allocates anything else.
+      await removeIfPresent(ffmpeg, outputName);
     }
-    if (!frames.length || frames.length % (128 * 64) !== 0) {
-      throw createFFmpegError('Validating decoded frame data', new Error(`FFmpeg returned ${frames.length} bytes, which is not a non-empty multiple of ${128 * 64} bytes.`), logs.messages);
+    if (!frames.length || frames.length % frameByteSize !== 0) {
+      throw createFFmpegError(
+        'Validating decoded frame data',
+        new Error(`FFmpeg returned ${frames.length} bytes, which is not a non-empty multiple of ${frameByteSize} bytes.`),
+        logs.messages
+      );
     }
-    console.info(`[RJ Video Studio] Decoded ${frames.length / (128 * 64)} grayscale frames (${frames.length} bytes).`);
+    console.info(`[RJ Video Studio] Decoded ${frames.length / frameByteSize} ${pixelFormat} frames (${frames.length} bytes).`);
     onProgress(1, 'Frame decoding complete');
     return frames;
   } finally {
@@ -243,4 +267,12 @@ export async function decodeGrayFramesWithFFmpeg(ffmpeg, inputName, fps, onProgr
     logs.stop();
     await removeIfPresent(ffmpeg, outputName);
   }
+}
+
+export async function decodeRgbFramesWithFFmpeg(ffmpeg, inputName, fps, onProgress = () => {}) {
+  return decodeRawFramesWithFFmpeg({ ffmpeg, inputName, fps, pixelFormat: 'rgb24', onProgress });
+}
+
+export async function decodeGrayFramesWithFFmpeg(ffmpeg, inputName, fps, onProgress = () => {}) {
+  return decodeRawFramesWithFFmpeg({ ffmpeg, inputName, fps, pixelFormat: 'gray', onProgress });
 }

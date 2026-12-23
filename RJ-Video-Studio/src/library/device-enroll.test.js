@@ -11,8 +11,8 @@ import {
 } from '../../supabase/functions/device-enroll/handler.js';
 
 const VALID_SECRET = 'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bDfH1';
-const VALID_MAC = 'D8:BF:C0:9B:6F:B8';
-const VALID_DEVICE_ID = 'Bokya-10';
+const VALID_MAC = '02:00:00:00:00:0A';
+const VALID_DEVICE_ID = 'RJ-Device-01';
 
 function createMockSupabaseAdmin(options = {}) {
   const {
@@ -187,11 +187,11 @@ test('accepts matching setup_secret in body or Authorization header alone', asyn
 test('rejects invalid MAC formats with 400', async () => {
   const mockAdmin = createMockSupabaseAdmin();
   const invalidMacs = [
-    'd8:bf:c0:9b:6f:b8', // lowercase
-    'D8-BF-C0-9B-6F-B8', // hyphens
-    'D8:BF:C0:9B:6F:ZZ', // non-hex
-    'D8:BF:C0:9B:6F',    // 5 octets
-    'D8:BF:C0:9B:6F:B8:00', // 7 octets
+    '02:00:00:00:00:0a', // lowercase
+    '02-00-00-00-00-0A', // hyphens
+    '02:00:00:00:00:ZZ', // non-hex
+    '02:00:00:00:00',    // 5 octets
+    '02:00:00:00:00:0A:00', // 7 octets
     '',
     null,
     12345

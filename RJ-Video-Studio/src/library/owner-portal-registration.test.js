@@ -6,19 +6,19 @@ import { requestDeviceClaim } from './supabase-cloud.js';
 test('signed-out owner cannot request a claim', async () => {
   // Test input validation when missing MAC
   await assert.rejects(
-    requestDeviceClaim({ mac: '', deviceId: 'Bokya-10' }),
+    requestDeviceClaim({ mac: '', deviceId: 'RJ-Device-01' }),
     /mac address is required/i
   );
 
   // Test invalid MAC format rejection
   await assert.rejects(
-    requestDeviceClaim({ mac: 'not-a-mac', deviceId: 'Bokya-10' }),
+    requestDeviceClaim({ mac: 'not-a-mac', deviceId: 'RJ-Device-01' }),
     /valid mac address/i
   );
 
   // Test invalid device ID rejection
   await assert.rejects(
-    requestDeviceClaim({ mac: 'D8:BF:C0:9B:6F:B8', deviceId: 'Invalid ID with spaces' }),
+    requestDeviceClaim({ mac: '02:00:00:00:00:0A', deviceId: 'Invalid ID with spaces' }),
     /device id must be/i
   );
 });

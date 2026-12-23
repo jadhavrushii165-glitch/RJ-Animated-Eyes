@@ -93,12 +93,12 @@ test('rejects missing or invalid Authorization header with 401', async () => {
   const reqNoAuth = new Request('https://test.supabase.co/functions/v1/device-claim', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' })
+    body: JSON.stringify({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' })
   });
   const resNoAuth = await handleDeviceClaim(reqNoAuth);
   assert.strictEqual(resNoAuth.status, 401);
 
-  const reqBadAuth = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' }, {
+  const reqBadAuth = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' }, {
     Authorization: 'Basic not-bearer'
   });
   const resBadAuth = await handleDeviceClaim(reqBadAuth);
@@ -107,7 +107,7 @@ test('rejects missing or invalid Authorization header with 401', async () => {
 
 test('rejects invalid owner JWT with 401', async () => {
   const mockAdmin = createMockSupabaseAdmin({ authError: new Error('Token expired') });
-  const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' });
+  const req = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' });
   const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
   assert.strictEqual(res.status, 401);
   const json = await res.json();
@@ -117,18 +117,18 @@ test('rejects invalid owner JWT with 401', async () => {
 test('rejects invalid MAC formats with 400', async () => {
   const mockAdmin = createMockSupabaseAdmin();
   const invalidMacs = [
-    'd8:bf:c0:9b:6f:b8', // lowercase
-    'D8-BF-C0-9B-6F-B8', // hyphens
-    'D8:BF:C0:9B:6F:ZZ', // non-hex
-    'D8:BF:C0:9B:6F',    // 5 octets
-    'D8:BF:C0:9B:6F:B8:00', // 7 octets
+    '02:00:00:00:00:0a', // lowercase
+    '02-00-00-00-00-0A', // hyphens
+    '02:00:00:00:00:ZZ', // non-hex
+    '02:00:00:00:00',    // 5 octets
+    '02:00:00:00:00:0A:00', // 7 octets
     '',
     null,
     12345
   ];
 
   for (const mac of invalidMacs) {
-    const req = createRequest({ mac, device_id: 'Bokya-10' });
+    const req = createRequest({ mac, device_id: 'RJ-Device-01' });
     const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
     assert.strictEqual(res.status, 400, `Expected 400 for MAC: ${mac}`);
     const json = await res.json();
@@ -140,15 +140,15 @@ test('rejects invalid device_id with 400', async () => {
   const mockAdmin = createMockSupabaseAdmin();
   const invalidIds = [
     '',
-    'Bokya 10',     // spaces
-    'Bokya@10',     // symbols
-    'Bokya_10',     // underscore (regex allows letters, numbers, hyphens)
+    'RJ Device 01',     // spaces
+    'RJ@Device01',     // symbols
+    'RJ_Device_01',     // underscore (regex allows letters, numbers, hyphens)
     'A'.repeat(65), // over 64 characters
     null
   ];
 
   for (const device_id of invalidIds) {
-    const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id });
+    const req = createRequest({ mac: '02:00:00:00:00:0A', device_id });
     const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
     assert.strictEqual(res.status, 400, `Expected 400 for device_id: ${device_id}`);
     const json = await res.json();
@@ -161,7 +161,7 @@ test('rejects MAC already registered to another owner with 409', async () => {
     user: { id: 'current-owner-uuid' },
     devicesData: [{ user_id: 'other-owner-uuid', status: 'active' }]
   });
-  const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' });
+  const req = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' });
   const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
   assert.strictEqual(res.status, 409);
   const json = await res.json();
@@ -173,7 +173,7 @@ test('rejects MAC already registered to the same owner with 409', async () => {
     user: { id: 'current-owner-uuid' },
     devicesData: [{ user_id: 'current-owner-uuid', status: 'active' }]
   });
-  const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' });
+  const req = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' });
   const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
   assert.strictEqual(res.status, 409);
   const json = await res.json();
@@ -182,7 +182,7 @@ test('rejects MAC already registered to the same owner with 409', async () => {
 
 test('expired claims are cleaned up before creating claim', async () => {
   const mockAdmin = createMockSupabaseAdmin();
-  const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' });
+  const req = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' });
   const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
   assert.strictEqual(res.status, 200);
   assert.strictEqual(mockAdmin.calls.deletedExpired, true);
@@ -192,7 +192,7 @@ test('safely replaces an existing claim for the same owner', async () => {
   const mockAdmin = createMockSupabaseAdmin({
     user: { id: 'owner-replace-uuid' }
   });
-  const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' });
+  const req = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' });
   const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
   assert.strictEqual(res.status, 200);
   assert.strictEqual(mockAdmin.calls.deletedOwnerClaim, 'owner-replace-uuid');
@@ -203,7 +203,7 @@ test('rejects active claim on the same MAC belonging to another owner with 409',
     user: { id: 'owner-A-uuid' },
     claimsData: [{ owner_id: 'owner-B-uuid', expires_at: new Date(Date.now() + 600000).toISOString() }]
   });
-  const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' });
+  const req = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' });
   const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
   assert.strictEqual(res.status, 409);
   const json = await res.json();
@@ -225,7 +225,7 @@ test('only the SHA-256 hash is persisted, raw secret is returned to caller', asy
   const mockAdmin = createMockSupabaseAdmin({
     user: { id: 'owner-hash-uuid' }
   });
-  const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' });
+  const req = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' });
   const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
   assert.strictEqual(res.status, 200);
 
@@ -236,8 +236,8 @@ test('only the SHA-256 hash is persisted, raw secret is returned to caller', asy
   const persisted = mockAdmin.calls.insertedClaim;
   assert.ok(persisted, 'Claim must be inserted');
   assert.strictEqual(persisted.owner_id, 'owner-hash-uuid');
-  assert.strictEqual(persisted.mac_address, 'D8:BF:C0:9B:6F:B8');
-  assert.strictEqual(persisted.device_id, 'Bokya-10');
+  assert.strictEqual(persisted.mac_address, '02:00:00:00:00:0A');
+  assert.strictEqual(persisted.device_id, 'RJ-Device-01');
 
   // Verify that password_hash is exactly 64 hex characters (SHA-256)
   assert.match(persisted.password_hash, /^[0-9a-f]{64}$/);
@@ -251,7 +251,7 @@ test('only the SHA-256 hash is persisted, raw secret is returned to caller', asy
 
 test('expiry timestamp is approximately 15 minutes in the future', async () => {
   const mockAdmin = createMockSupabaseAdmin();
-  const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' });
+  const req = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' });
   const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
   assert.strictEqual(res.status, 200);
 
@@ -267,7 +267,7 @@ test('database uniqueness conflict returns 409', async () => {
   const mockAdmin = createMockSupabaseAdmin({
     insertError: { code: '23505', message: 'duplicate key value violates unique constraint' }
   });
-  const req = createRequest({ mac: 'D8:BF:C0:9B:6F:B8', device_id: 'Bokya-10' });
+  const req = createRequest({ mac: '02:00:00:00:00:0A', device_id: 'RJ-Device-01' });
   const res = await handleDeviceClaim(req, { supabaseAdmin: mockAdmin });
   assert.strictEqual(res.status, 409);
   const json = await res.json();
