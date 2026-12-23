@@ -1,0 +1,39 @@
+# Scratch, diagnostics, and local logs
+scratch/
+mic_test_results.txt
+*.log
+*.tmp
+*.bak
+*.orig
+*~
+
+# Environment files and local secrets (keep safe templates)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Node / Portal / Supabase local state
+node_modules/
+dist/
+supabase/.temp/
+supabase/.branches/
+
+# Arduino / C++ / ESP32 build outputs and generated binaries
+build/
+**/build/
+*.bin
+*.elf
+*.map
+*.hex
+*.o
+*.d
+*.a
+*.exe
+
+# OS artifacts
+.DS_Store
+Thumbs.db
